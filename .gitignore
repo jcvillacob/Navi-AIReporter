@@ -1,0 +1,25 @@
+# env
+.env
+
+# python
+__pycache__/
+*.pyc
+.venv/
+venv/
+env/
+ENV/
+
+# node
+node_modules/
+**/node_modules/
+
+# build
+/dist/
+/build/
+
+# logs
+*.log
+
+# OS
+.DS_Store
+Thumbs.db

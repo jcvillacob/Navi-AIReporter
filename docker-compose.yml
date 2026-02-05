@@ -1,0 +1,55 @@
+services:
+  db:
+    image: postgres:16
+    container_name: navitrans-db
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-navitrans}
+      POSTGRES_USER: ${POSTGRES_USER:-navitrans}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-navitrans}
+    ports:
+      - "15432:5432"
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    networks:
+      - app-net
+
+  backend:
+    build:
+      context: ./backend
+    container_name: navitrans-backend
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://navitrans:navitrans@db:5432/navitrans}
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+      CLOUDFLEET_API_BASE: ${CLOUDFLEET_API_BASE:-}
+      CLOUDFLEET_TOKEN: ${CLOUDFLEET_TOKEN:-}
+      MOCK_VALID_PLATES: ${MOCK_VALID_PLATES:-}
+      MOCK_AI: ${MOCK_AI:-true}
+      MOCK_CLOUDFLEET: ${MOCK_CLOUDFLEET:-true}
+      MOCK_CLOUDFLEET_FAIL_RATE: ${MOCK_CLOUDFLEET_FAIL_RATE:-0}
+      MOCK_CLOUDFLEET_LATENCY_MS: ${MOCK_CLOUDFLEET_LATENCY_MS:-200}
+    depends_on:
+      - db
+    ports:
+      - "18000:8000"
+    networks:
+      - app-net
+
+  frontend:
+    build:
+      context: ./frontend
+    container_name: navitrans-frontend
+    environment:
+      VITE_API_URL: ${VITE_API_URL:-http://localhost:18000}
+    depends_on:
+      - backend
+    ports:
+      - "5173:5173"
+    networks:
+      - app-net
+
+networks:
+  app-net:
+    driver: bridge
+
+volumes:
+  db_data:
