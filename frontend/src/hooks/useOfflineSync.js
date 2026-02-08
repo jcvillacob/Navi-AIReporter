@@ -15,9 +15,14 @@ const saveQueue = (queue) => {
 };
 
 function useOfflineSync(api, onSuccess) {
-  const enqueue = useCallback((rawText) => {
+  const enqueue = useCallback((item) => {
     const queue = loadQueue();
-    queue.push({ id: crypto.randomUUID(), raw_text: rawText, created_at: new Date().toISOString() });
+    queue.push({
+      id: crypto.randomUUID(),
+      session_id: item.session_id,
+      message: item.message,
+      created_at: new Date().toISOString()
+    });
     saveQueue(queue);
   }, []);
 
@@ -29,7 +34,7 @@ function useOfflineSync(api, onSuccess) {
 
     for (const item of queue) {
       try {
-        await api.post("/reports", { raw_text: item.raw_text });
+        await api.post("/issues/chat", { session_id: item.session_id, message: item.message });
         if (onSuccess) {
           onSuccess(item);
         }

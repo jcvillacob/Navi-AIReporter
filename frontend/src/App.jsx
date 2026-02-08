@@ -7,12 +7,17 @@ import StatusPill from "./components/StatusPill.jsx";
 import useChat from "./hooks/useChat.js";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
+const AUDIO_MODE_ENABLED = (() => {
+  const value = String(import.meta.env.VITE_AUDIO_MODE_ENABLED ?? "true").trim().toLowerCase();
+  return ["1", "true", "yes", "on"].includes(value);
+})();
 
 const statusMap = {
   idle: "Listo para recibir reportes",
-  thinking: "AI interpretando el reporte...",
-  validating: "Validando con Cloudfleet...",
-  success: "Reporte registrado correctamente",
+  thinking: "AI interpretando el mensaje...",
+  validating: "Revisando campos requeridos...",
+  approval: "Esperando aprobacion para simular el envio",
+  success: "Novedad simulada como aprobada",
   recovered: "Reporte corregido y registrado",
   failed: "No se pudo registrar el reporte"
 };
@@ -21,7 +26,10 @@ function App() {
   const [input, setInput] = useState("");
   const [online, setOnline] = useState(navigator.onLine);
   const [recording, setRecording] = useState(false);
-  const { messages, status, sendMessage, sendAudio, flushOffline } = useChat({ apiUrl: API_URL });
+  const { messages, status, sendMessage, sendAudio, flushOffline } = useChat({
+    apiUrl: API_URL,
+    audioEnabled: AUDIO_MODE_ENABLED
+  });
   const typingRef = useRef(null);
   const textAreaRef = useRef(null);
   const barsRef = useRef(null);
@@ -268,7 +276,7 @@ function App() {
                     ref={textAreaRef}
                     value={input}
                     onChange={(event) => setInput(event.target.value)}
-                    placeholder="Describe el problema del vehiculo..."
+                    placeholder="Describe la novedad..."
                     rows={1}
                   />
                 )}
@@ -276,18 +284,31 @@ function App() {
               <button
                 type="button"
                 onClick={handleActionClick}
+                disabled={!hasInput && !recording && !AUDIO_MODE_ENABLED}
                 className={`action-button action-button--icon ${
                   recording && !hasInput ? "action-button--recording" : ""
                 }`}
-                aria-label={hasInput || recording ? "Enviar reporte" : "Grabar audio"}
-                title={hasInput || recording ? "Enviar reporte" : "Grabar audio"}
+                aria-label={
+                  hasInput || recording
+                    ? "Enviar reporte"
+                    : AUDIO_MODE_ENABLED
+                      ? "Grabar audio"
+                      : "Modo audio desactivado"
+                }
+                title={
+                  hasInput || recording
+                    ? "Enviar reporte"
+                    : AUDIO_MODE_ENABLED
+                      ? "Grabar audio"
+                      : "Modo audio desactivado"
+                }
               >
-                {hasInput || recording ? <Send size={18} /> : <Mic size={18} />}
+                {hasInput || recording || !AUDIO_MODE_ENABLED ? <Send size={18} /> : <Mic size={18} />}
               </button>
             </div>
             <div className="flex items-center gap-1.5 text-[11px] helper-text">
               <Bot size={12} />
-              <span>La IA normaliza la informacion y audita los errores automaticamente.</span>
+              <span>La IA solicita datos faltantes, muestra resumen y pide aprobacion antes del envio simulado.</span>
             </div>
           </form>
         </footer>

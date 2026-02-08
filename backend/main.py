@@ -1,7 +1,8 @@
 import os
+import uuid
 from typing import Optional
 
-from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import ValidationError
 from sqlalchemy import select
@@ -9,9 +10,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from database import Base, engine, get_session
 from models import ReportLog, ReportStatus
-from schemas import MaintenanceReport, ReportCreate, ReportResult
+from schemas import (
+    CloudfleetIssueDraft,
+    IssueChatRequest,
+    IssueChatResponse,
+    MaintenanceReport,
+    ReportCreate,
+    ReportResult,
+)
 from services import ai_engine
 from services.fleet_api import CloudfleetError, send_report
+from services.issue_assistant import handle_issue_chat, handle_issue_chat_audio
 
 app = FastAPI(title="Navitrans AI-Agentic Reporter")
 
@@ -24,6 +33,15 @@ app.add_middleware(
 )
 
 
+def _is_truthy(value: str) -> bool:
+    return value.strip().lower() in {"1", "true", "yes", "y", "on", "si", "s"}
+
+
+def _is_audio_mode_enabled() -> bool:
+    raw = os.getenv("AUDIO_MODE_ENABLED", "true")
+    return _is_truthy(raw)
+
+
 @app.on_event("startup")
 async def startup() -> None:
     async with engine.begin() as conn:
@@ -32,7 +50,57 @@ async def startup() -> None:
 
 @app.get("/health")
 async def health() -> dict:
-    return {"status": "ok"}
+    return {"status": "ok", "audio_mode_enabled": _is_audio_mode_enabled()}
+
+
+@app.post("/issues/chat", response_model=IssueChatResponse)
+async def issues_chat(payload: IssueChatRequest) -> IssueChatResponse:
+    session_id = payload.session_id or str(uuid.uuid4())
+    try:
+        return handle_issue_chat(session_id, payload.message)
+    except Exception as exc:
+        return IssueChatResponse(
+            session_id=session_id,
+            stage="error",
+            assistant_message=(
+                "No pude procesar el mensaje en este momento. "
+                f"Detalle tecnico: {exc}"
+            ),
+            draft=CloudfleetIssueDraft(),
+            missing_fields=[],
+            requires_approval=False,
+            simulated_response=None,
+        )
+
+
+@app.post("/issues/chat/audio", response_model=IssueChatResponse)
+async def issues_chat_audio(
+    audio: UploadFile = File(...),
+    session_id: Optional[str] = Form(None),
+) -> IssueChatResponse:
+    if not _is_audio_mode_enabled():
+        raise HTTPException(
+            status_code=403,
+            detail={"message": "Audio mode is disabled by configuration"},
+        )
+    resolved_session_id = session_id or str(uuid.uuid4())
+    try:
+        audio_bytes = await audio.read()
+        mime_type = audio.content_type or "audio/webm"
+        return handle_issue_chat_audio(resolved_session_id, audio_bytes, mime_type)
+    except Exception as exc:
+        return IssueChatResponse(
+            session_id=resolved_session_id,
+            stage="error",
+            assistant_message=(
+                "No pude procesar el audio en este momento. "
+                f"Detalle tecnico: {exc}"
+            ),
+            draft=CloudfleetIssueDraft(),
+            missing_fields=[],
+            requires_approval=False,
+            simulated_response=None,
+        )
 
 
 def _mock_plate_exists(plate: str) -> bool:
@@ -107,6 +175,12 @@ async def create_report_from_audio(
     audio: UploadFile = File(...),
     session: AsyncSession = Depends(get_session),
 ) -> ReportResult:
+    if not _is_audio_mode_enabled():
+        raise HTTPException(
+            status_code=403,
+            detail={"message": "Audio mode is disabled by configuration"},
+        )
+
     audio_bytes = await audio.read()
     mime_type = audio.content_type or "audio/webm"
     raw_text = f"[audio:{audio.filename or 'recording'}]"

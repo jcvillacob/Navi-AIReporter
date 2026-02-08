@@ -366,11 +366,18 @@ body {
 
 @media (max-width: 768px) {
   .app-root {
-    padding: 1rem;
+    padding: 0;
+    height: 100dvh;
   }
 
   .app-shell {
-    padding: 1rem;
-    border-radius: 20px;
+    max-width: none;
+    width: 100vw;
+    height: 100dvh;
+    margin: 0;
+    padding: 0.8rem;
+    border-radius: 0;
+    border-left: none;
+    border-right: none;
   }
 }

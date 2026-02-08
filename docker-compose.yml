@@ -20,6 +20,8 @@ services:
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://navitrans:navitrans@db:5432/navitrans}
       GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      GEMINI_MODEL_FALLBACKS: ${GEMINI_MODEL_FALLBACKS:-gemini-2.5-flash-lite,gemini-2.0-flash}
       CLOUDFLEET_API_BASE: ${CLOUDFLEET_API_BASE:-}
       CLOUDFLEET_TOKEN: ${CLOUDFLEET_TOKEN:-}
       MOCK_VALID_PLATES: ${MOCK_VALID_PLATES:-}
@@ -27,6 +29,7 @@ services:
       MOCK_CLOUDFLEET: ${MOCK_CLOUDFLEET:-true}
       MOCK_CLOUDFLEET_FAIL_RATE: ${MOCK_CLOUDFLEET_FAIL_RATE:-0}
       MOCK_CLOUDFLEET_LATENCY_MS: ${MOCK_CLOUDFLEET_LATENCY_MS:-200}
+      AUDIO_MODE_ENABLED: ${AUDIO_MODE_ENABLED:-true}
     depends_on:
       - db
     ports:
@@ -40,6 +43,7 @@ services:
     container_name: navitrans-frontend
     environment:
       VITE_API_URL: ${VITE_API_URL:-http://localhost:18000}
+      VITE_AUDIO_MODE_ENABLED: ${VITE_AUDIO_MODE_ENABLED:-true}
     depends_on:
       - backend
     ports:
