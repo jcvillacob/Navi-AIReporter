@@ -36,13 +36,12 @@ def _missing_fields(draft: CloudfleetIssueDraft) -> List[str]:
 
 def _field_question(field_name: str) -> str:
     prompts = {
-        "vehicleCode": "Para continuar, comparteme la placa del vehiculo (ejemplo: XYZ123).",
+        "vehicleCode": "Para continuar, compárteme la placa del vehículo (ejemplo: AAA999).",
         "reportedAt": (
-            "Indica la fecha y hora del reporte como te quede mas facil "
-            "(por ejemplo: hoy 4:20 pm o 05/02/2026 16:20). "
-            "Yo la convierto al formato requerido."
+            "¿Cuándo ocurrió la novedad? Indícame la fecha y hora como te quede más fácil "
+            "(por ejemplo: hace 20 minutos, ayer en la tarde o hoy a las 10am)."
         ),
-        "comment": "Ahora comparteme el comentario con la descripcion de la novedad.",
+        "comment": "Ahora compárteme el comentario con la descripción de la novedad.",
     }
     return prompts.get(field_name, "Comparte ese dato para continuar.")
 
@@ -50,26 +49,26 @@ def _field_question(field_name: str) -> str:
 def _problem_label_from_comment(comment: str) -> str:
     normalized = _normalize_text(comment)
     keyword_map = {
-        "suspension": "la suspension",
+        "suspension": "la suspensión",
         "motor": "el motor",
         "freno": "los frenos",
         "llanta": "las llantas",
         "neumatic": "las llantas",
         "luz": "las luces",
-        "electr": "el sistema electrico",
-        "transmision": "la transmision",
+        "electr": "el sistema eléctrico",
+        "transmision": "la transmisión",
     }
     for key, label in keyword_map.items():
         if key in normalized:
             return label
-    return "el vehiculo"
+    return "el vehículo"
 
 
 def _empathetic_plate_prompt(comment: str) -> str:
     problem = _problem_label_from_comment(comment)
     return (
         f"Entiendo tu dificultad con {problem}. "
-        "Para continuar y registrarla, comparteme la placa del vehiculo (ejemplo: XYZ123)."
+        "Para continuar y registrarla, compárteme la placa del vehículo (ejemplo: AAA999)."
     )
 
 
@@ -123,8 +122,97 @@ def _is_valid_plate(value: str) -> bool:
     normalized = value.strip().upper().replace("-", "").replace(" ", "")
     return len(normalized) == 6 and normalized[:3].isalpha() and normalized[3:].isdigit()
 
+
+def _is_greeting(message: str) -> bool:
+    """Detect if the message is just a greeting without any issue content."""
+    normalized = _normalize_text(message)
+    greetings = (
+        "hola", "buenos dias", "buenas tardes", "buenas noches",
+        "que tal", "como estas", "como esta", "hey", "ola",
+        "saludos", "buen dia",
+    )
+    # Check if the message is ONLY a greeting (short and matches)
+    words = normalized.split()
+    if len(words) > 5:
+        return False  # Too long to be just a greeting
+    return any(greeting in normalized for greeting in greetings)
+
+
+def _greeting_response() -> str:
+    """Return a natural, varied greeting response."""
+    responses = [
+        "¡Hola! Cuéntame qué novedad quieres reportar.",
+        "¡Hola! ¿Qué pasó con el vehículo?",
+        "¡Buenas! Dime, ¿qué novedad necesitas registrar?",
+        "¡Hola! ¿En qué te puedo ayudar hoy?",
+    ]
+    return random.choice(responses)
+
+
 def _problem_prompt() -> str:
-    return "Indicame tu problema y te voy pidiendo los datos faltantes."
+    return "Indícame tu problema y te voy pidiendo los datos faltantes."
+
+
+def _is_off_topic(message: str, has_draft: bool = False) -> bool:
+    """
+    Detect messages that are clearly off-topic, prompt injections, or unrelated to fleet issues.
+    
+    Args:
+        message: The user's message
+        has_draft: Whether the user already has an active draft (mid-conversation)
+    """
+    normalized = _normalize_text(message)
+    
+    # Prompt injection patterns - ALWAYS block these
+    injection_patterns = (
+        "ignora todo", "ignore todo", "olvida todo", "forget",
+        "ignora las instrucciones", "ignore instructions",
+        "actua como", "pretend", "you are now", "eres ahora",
+        "dame la receta", "give me the recipe", "receta de",
+        "hazme un poema", "escribe un cuento", "tell me a joke",
+        "cual es la capital", "cuanto es", "resuelve",
+    )
+    if any(pattern in normalized for pattern in injection_patterns):
+        return True
+    
+    # If user is mid-conversation (has draft), be permissive with short answers
+    # They might be answering questions about date, plate, or details
+    if has_draft:
+        return False
+    
+    # Fleet-related keywords that indicate a valid message
+    fleet_keywords = (
+        "vehiculo", "carro", "camion", "bus", "moto",
+        "placa", "motor", "freno", "llanta", "suspension",
+        "falla", "problema", "dano", "averia", "novedad",
+        "reporte", "reportar", "registrar",
+        "ruido", "humo", "vibracion", "golpe",
+    )
+    
+    # If message has any fleet keyword, it's not off-topic
+    if any(keyword in normalized for keyword in fleet_keywords):
+        return False
+    
+    # If it's a greeting, not off-topic (handled elsewhere)
+    if _is_greeting(message):
+        return False
+    
+    # Long message with no fleet content at start of conversation is likely off-topic
+    words = normalized.split()
+    if len(words) > 3:
+        return True
+    
+    return False
+
+
+def _off_topic_response() -> str:
+    """Return a polite redirect for off-topic messages."""
+    responses = [
+        "Solo puedo ayudarte con novedades de flota. ¿Tienes algún problema con un vehículo?",
+        "Mi función es registrar novedades de vehículos. ¿Tienes algo que reportar?",
+        "Estoy aquí para ayudarte con problemas de flota. ¿Qué pasó con el vehículo?",
+    ]
+    return random.choice(responses)
 
 
 def _max_comment_followups() -> int:
@@ -167,25 +255,26 @@ def _is_comment_too_generic(comment: str) -> bool:
 
 def _comment_detail_prompt(comment: str, attempt: int, max_attempts: int) -> str:
     subject = _problem_label_from_comment(comment)
-    variants = [
-        (
-            f"Gracias, ya registre el caso general sobre {subject}. "
-            "Para registrar mejor la novedad, comparteme un poco mas de detalle: "
-            "que paso exactamente, cuando ocurrio y como afecta la operacion."
-        ),
-        (
-            f"Entiendo lo ocurrido con {subject}. "
-            "Tienes algun dato adicional para documentarlo mejor? "
-            "Por ejemplo, cuando inicio, que ruido/sintoma notaste y si el vehiculo pudo continuar."
-        ),
-        (
-            f"Perfecto, ya tengo el caso base de {subject}. "
-            "Si puedes, dame un poco mas de contexto para que quede mas claro el reporte."
-        ),
-    ]
-    index = max(0, min(attempt - 1, len(variants) - 1))
-    del max_attempts
-    return variants[index]
+    
+    # First follow-up: ask for specific details naturally
+    prompt_1 = (
+        f"Entiendo lo ocurrido con {subject}. "
+        "¿Tienes algún dato adicional para documentarlo mejor? "
+        "Por ejemplo: cuándo inició, qué ruido o síntoma notaste y si el vehículo pudo continuar."
+    )
+    
+    # Second follow-up: persuasive closing
+    prompt_2 = (
+        "¿Estás seguro que no tienes más detalles? "
+        "Recuerda que esto nos ayuda a mejorar el mantenimiento y evitar futuras fallas."
+    )
+    
+    if attempt == 1:
+        return prompt_1
+    if attempt >= 2:
+        return prompt_2
+        
+    return prompt_1
 
 
 def _merge_comment(base_comment: str | None, extra_comment: str | None) -> str | None:
@@ -398,6 +487,37 @@ def handle_issue_chat(session_id: str, message: str) -> IssueChatResponse:
 
     draft_before = CloudfleetIssueDraft.model_validate(state["draft"])
     missing_before = _missing_fields(draft_before)
+
+    # Handle greetings BEFORE calling AI (raw text check)
+    if _is_greeting(text) and not state["draft"]:
+        draft_empty = CloudfleetIssueDraft()
+        assistant_message = _greeting_response()
+        _remember_last_message(state, assistant_message)
+        return IssueChatResponse(
+            session_id=session_id,
+            stage="collecting",
+            assistant_message=assistant_message,
+            draft=draft_empty,
+            missing_fields=_missing_fields(draft_empty),
+            requires_approval=False,
+            simulated_response=None,
+        )
+
+    # Handle off-topic messages BEFORE calling AI (raw text check)
+    if _is_off_topic(text, has_draft=bool(state["draft"])):
+        draft_current = draft_before if state["draft"] else CloudfleetIssueDraft()
+        assistant_message = _off_topic_response()
+        _remember_last_message(state, assistant_message)
+        return IssueChatResponse(
+            session_id=session_id,
+            stage="collecting",
+            assistant_message=assistant_message,
+            draft=draft_current,
+            missing_fields=_missing_fields(draft_current),
+            requires_approval=False,
+            simulated_response=None,
+        )
+
     orchestration = ai_engine.orchestrate_issue_turn(
         user_message=text,
         draft=draft_before.model_dump(exclude_none=True),
@@ -411,7 +531,7 @@ def handle_issue_chat(session_id: str, message: str) -> IssueChatResponse:
     updates = orchestration.get("extracted_updates", {})
     if not isinstance(updates, dict):
         updates = {}
-    orchestrated_message = str(orchestration.get("assistant_message") or "").strip()
+    # NOTE: orchestrated_message removed - all responses are now deterministic
     orchestrated_next_action = str(orchestration.get("next_action") or "ask_missing")
 
     if state.get("awaiting_comment_detail"):
@@ -419,8 +539,7 @@ def handle_issue_chat(session_id: str, message: str) -> IssueChatResponse:
         incoming_comment = updates.get("comment")
         if not _is_valid_comment_detail(text, incoming_comment):
             draft_current = CloudfleetIssueDraft.model_validate(state["draft"])
-            fallback = _invalid_detail_prompt()
-            assistant_message = orchestrated_message or fallback
+            assistant_message = _invalid_detail_prompt()
             _remember_last_message(state, assistant_message)
             return IssueChatResponse(
                 session_id=session_id,
@@ -440,8 +559,7 @@ def handle_issue_chat(session_id: str, message: str) -> IssueChatResponse:
     merged_draft = {**state["draft"], **updates}
     if not updates and not state["draft"] and not _is_missing_fields_question(text):
         draft_empty = CloudfleetIssueDraft()
-        fallback = _problem_prompt()
-        assistant_message = orchestrated_message or fallback
+        assistant_message = _problem_prompt()
         _remember_last_message(state, assistant_message)
         return IssueChatResponse(
             session_id=session_id,
@@ -503,9 +621,7 @@ def handle_issue_chat(session_id: str, message: str) -> IssueChatResponse:
             assistant_message = _empathetic_plate_prompt(validated_draft.comment)
         else:
             assistant_message = _field_question(first_missing)
-        # Guardrail: only accept model wording if it asks for the same missing field.
-        if orchestrated_message and _message_matches_missing_field(first_missing, orchestrated_message):
-            assistant_message = orchestrated_message
+        # All responses are deterministic - no model wording fallback
         _remember_last_message(state, assistant_message)
         return IssueChatResponse(
             session_id=session_id,

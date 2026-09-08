@@ -39,9 +39,9 @@ const getInitialGreeting = () => {
       timeZone: "America/Bogota"
     }).format(new Date())
   );
-  if (hour >= 5 && hour < 12) return "Buenos dias. Indicame tu problema y te ayudo a registrarlo.";
-  if (hour >= 12 && hour < 19) return "Buenas tardes. Indicame tu problema y te ayudo a registrarlo.";
-  return "Buenas noches. Indicame tu problema y te ayudo a registrarlo.";
+  if (hour >= 5 && hour < 12) return "Buenos días. Cuéntame, ¿qué novedad quieres registrar?";
+  if (hour >= 12 && hour < 19) return "Buenas tardes. Cuéntame, ¿qué novedad quieres registrar?";
+  return "Buenas noches. Cuéntame, ¿qué novedad quieres registrar?";
 };
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

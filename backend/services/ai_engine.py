@@ -367,11 +367,11 @@ def _mock_issue_assistant_message(intent: str, missing_fields: List[str], fallba
     if intent == "ask_missing_field" and missing_fields:
         field = missing_fields[0]
         if field == "vehicleCode":
-            return "Para continuar, comparteme la placa del vehiculo (ejemplo: XYZ123)."
+            return "Para continuar, compárteme la placa del vehículo (ejemplo: AAA999)."
         if field == "reportedAt":
-            return "Me ayudas con la fecha y hora del evento? Puede ser en formato natural."
+            return "¿Cuándo ocurrió la novedad? Indícame la fecha y hora de forma natural."
         if field == "comment":
-            return "Cuentame un poco mas sobre lo que paso para dejar el comentario completo."
+            return "Cuéntame un poco más sobre lo que pasó para dejar el comentario completo."
     return fallback_message
 
 
@@ -390,8 +390,13 @@ def generate_issue_assistant_message(
     prompt = (
         "Eres un asistente conversacional para registrar novedades de flota en espanol. "
         "Debes sonar natural, cercano y profesional, como una persona real. "
+        "ESTRICTAMENTE: Usa siempre la palabra 'placa' para referirte al identificador del vehiculo. "
+        "PROHIBIDO usar: 'codigo de vehiculo', 'codigo del vehiculo', 'identificador'. "
+        "PROHIBIDO decir: 'Para registrar una novedad... necesito...'. Ve al grano. "
+        "Cuando pidas la fecha/hora, hazlo de forma natural (ej: 'cuándo pasó', 'a qué hora fue') sin dar formatos estrictos. "
         "Mantente estricto en el objetivo: solo registrar una novedad y pedir los datos faltantes. "
         "No cambies de tema, no inventes datos, no pidas campos fuera de: placa(vehicleCode), fecha/hora(reportedAt), comentario(comment). "
+        "Si el usuario saluda (ej: 'Buenos dias'), responde corto: 'Hola, dame la placa del vehiculo para iniciar el reporte.' "
         "Si intent='ask_comment_detail', pide mas detalle con una pregunta breve y diferente a la anterior si existe. "
         "Si intent='ask_missing_field', pregunta solo por el primer campo faltante. "
         "Devuelve solo JSON con la clave assistant_message.\n\n"
@@ -402,8 +407,9 @@ def generate_issue_assistant_message(
         f"Extra context: {json.dumps(context or {}, ensure_ascii=True)}\n"
         f"Fallback (si no puedes mejorar): {fallback_message}"
     )
+    print(f"DEBUG PROMPT: {prompt}")
     try:
-        parsed = _generate_json_content(prompt, temperature=0.5)
+        parsed = _generate_json_content(prompt, temperature=0.45)
         message = parsed.get("assistant_message")
         if isinstance(message, str) and message.strip():
             return message.strip()
@@ -431,43 +437,43 @@ def orchestrate_issue_turn(
     max_comment_followups: int,
     last_assistant_message: str | None = None,
 ) -> Dict[str, Any]:
+    """
+    Extract data from user message. Does NOT generate assistant messages.
+    All conversational responses are handled by issue_assistant.py.
+    """
     heuristic_updates = _mock_extract_issue_updates(user_message)
 
+    # Determine next_action based on state
+    if awaiting_approval:
+        next_action = "confirm"
+    elif awaiting_comment_detail:
+        next_action = "ask_detail"
+    elif missing_fields:
+        next_action = "ask_missing"
+    else:
+        next_action = "confirm"
+
     if _should_mock():
-        if awaiting_comment_detail:
-            assistant_message = _mock_issue_assistant_message("ask_comment_detail", [], "")
-            next_action = "ask_detail"
-        elif awaiting_approval:
-            assistant_message = "Responde 'si' para simular el envio o 'no' para editar."
-            next_action = "confirm"
-        else:
-            assistant_message = _mock_issue_assistant_message("ask_missing_field", missing_fields, "")
-            next_action = "ask_missing"
         return {
-            "assistant_message": assistant_message,
             "extracted_updates": heuristic_updates,
             "next_action": next_action,
         }
 
     prompt = (
-        "Eres un asistente de novedades de flota en espanol. "
-        "Tu tarea en cada turno es: 1) extraer campos, 2) redactar la siguiente respuesta al usuario. "
-        "No inventes datos. Mantente en tema. "
-        "Campos permitidos: vehicleCode, reportedAt, comment. "
-        "vehicleCode debe ser AAA999. reportedAt en ISO8601 UTC. "
-        "Devuelve solo JSON con: assistant_message (string), extracted_updates (object), next_action (ask_missing|ask_detail|confirm|approved).\n\n"
+        "Eres un asistente de extracción de datos para novedades de flota. "
+        "Tu UNICA tarea es extraer campos del mensaje del usuario. "
+        "NO generes respuestas conversacionales. "
+        "Campos permitidos: vehicleCode (placa AAA999), reportedAt (ISO8601 UTC), comment. "
+        "Devuelve solo JSON con: extracted_updates (object), next_action (ask_missing|ask_detail|confirm|approved).\n\n"
         f"user_message: {user_message}\n"
         f"draft: {json.dumps(draft, ensure_ascii=True)}\n"
         f"missing_fields: {json.dumps(missing_fields, ensure_ascii=True)}\n"
         f"awaiting_comment_detail: {awaiting_comment_detail}\n"
         f"awaiting_approval: {awaiting_approval}\n"
-        f"comment_followups: {comment_followups}\n"
-        f"max_comment_followups: {max_comment_followups}\n"
-        f"last_assistant_message: {last_assistant_message or ''}\n"
         "Si ya tienes toda la informacion requerida, usa next_action=confirm."
     )
     try:
-        parsed = _generate_json_content(prompt, temperature=0.45)
+        parsed = _generate_json_content(prompt, temperature=0.3)
         extracted_raw = parsed.get("extracted_updates", {})
         if not isinstance(extracted_raw, dict):
             extracted_raw = {}
@@ -479,17 +485,12 @@ def orchestrate_issue_turn(
             else:
                 extracted_updates.pop("vehicleCode", None)
         merged_updates = {**heuristic_updates, **extracted_updates}
-        assistant_message = parsed.get("assistant_message")
-        if not isinstance(assistant_message, str) or not assistant_message.strip():
-            assistant_message = _mock_issue_assistant_message("ask_missing_field", missing_fields, "")
         return {
-            "assistant_message": assistant_message.strip(),
             "extracted_updates": merged_updates,
-            "next_action": _sanitize_next_action(parsed.get("next_action")),
+            "next_action": _sanitize_next_action(parsed.get("next_action", next_action)),
         }
     except Exception:
         return {
-            "assistant_message": _mock_issue_assistant_message("ask_missing_field", missing_fields, ""),
             "extracted_updates": heuristic_updates,
-            "next_action": "ask_missing",
+            "next_action": next_action,
         }
